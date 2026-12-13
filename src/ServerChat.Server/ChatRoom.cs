@@ -24,6 +24,8 @@ internal sealed class ChatRoom
             [PacketKind.EditMessage] = EditAsync,
             [PacketKind.DeleteMessage] = DeleteAsync,
             [PacketKind.GetHistory] = HistoryAsync,
+            [PacketKind.UploadImage] = UploadImageAsync,
+            [PacketKind.GetImage] = GetImageAsync,
             [PacketKind.Leave] = LeaveAsync,
             [PacketKind.Ping] = (peer, packet) => ReplyAsync(peer, packet, PacketKind.Pong),
             [PacketKind.Pong] = (_, _) => ValueTask.CompletedTask
@@ -97,6 +99,48 @@ internal sealed class ChatRoom
         var message = new ChatMessage(Guid.NewGuid(), _messageSequence + 1,
             peer.SessionId, peer.UserName!, _clock.GetUtcNow(), text);
         await _repository.AddAsync(message, CancellationToken.None);
+        await PublishAsync(peer, packet, message);
+    }
+
+    private async ValueTask UploadImageAsync(IChatPeer peer, Packet packet)
+    {
+        if (_repository is not IImageRepository images)
+        {
+            Error(peer, packet, "unsupported_command", "Сервер не поддерживает изображения.");
+            return;
+        }
+        var request = packet.ReadPayload<UploadImageRequest>();
+        if (request.Caption.Length > ProtocolLimits.MaxTextLength)
+        {
+            Error(peer, packet, "invalid_text", "Слишком длинная подпись.");
+            return;
+        }
+        var received = _clock.GetUtcNow();
+        (ImageMetadata metadata, ImageData data) prepared;
+        try { prepared = ImageProcessor.Prepare(request); }
+        catch (Exception error) when (error is InvalidDataException or FormatException or ArgumentException)
+        {
+            Error(peer, packet, "invalid_image", "Нужен корректный PNG или JPEG до 5 МБ и 40 Мп, не более 16384 пикселей по стороне.");
+            return;
+        }
+        var message = new ChatMessage(Guid.NewGuid(), _messageSequence + 1, peer.SessionId,
+            peer.UserName!, received, request.Caption, Attachment: prepared.metadata);
+        images.AddImage(message, prepared.data);
+        await PublishAsync(peer, packet, message);
+    }
+
+    private ValueTask GetImageAsync(IChatPeer peer, Packet packet)
+    {
+        var request = packet.ReadPayload<GetImageRequest>();
+        var content = (_repository as IImageRepository)?.GetImage(request.AttachmentId, request.Thumbnail);
+        if (content is null) Error(peer, packet, "image_missing", "Изображение недоступно.");
+        else Send(peer, Packet.Create(PacketKind.Image, new ImageResponse(request.AttachmentId,
+            content.MediaType, Convert.ToBase64String(content.Bytes)), packet.Id));
+        return ValueTask.CompletedTask;
+    }
+
+    private async ValueTask PublishAsync(IChatPeer peer, Packet packet, ChatMessage message)
+    {
         _messageSequence = message.Sequence;
         Broadcast(new ChatEvent(++_eventSequence, "message_created", message.SentAtUtc, null, null, ToInfo(message)));
         await ReplyAsync(peer, packet, PacketKind.Acknowledged);
@@ -191,5 +235,6 @@ internal sealed class ChatRoom
     private UserInfo[] Users() => _users.Values.Select(User).OrderBy(user => user.UserName, StringComparer.OrdinalIgnoreCase).ToArray();
     private static UserInfo User(IChatPeer peer) => new(peer.SessionId, peer.UserName!);
     private static MessageInfo ToInfo(ChatMessage message) => new(message.Id, message.Sequence,
-        message.AuthorSessionId, message.AuthorName, message.SentAtUtc, message.Text, message.IsEdited, message.IsDeleted, null);
+        message.AuthorSessionId, message.AuthorName, message.SentAtUtc, message.Text, message.IsEdited, message.IsDeleted,
+        message.Attachment is { } image ? new AttachmentInfo(image.Id, image.FileName, image.MediaType, image.SizeBytes) : null);
 }

@@ -7,7 +7,7 @@ public sealed record EditMessageRequest(Guid MessageId, string Text);
 public sealed record DeleteMessageRequest(Guid MessageId);
 public sealed record HistoryRequest(long? BeforeMessageSequence, int PageSize);
 public sealed record UploadImageRequest(string FileName, string ContentBase64, string Caption);
-public sealed record GetImageRequest(Guid AttachmentId);
+public sealed record GetImageRequest(Guid AttachmentId, bool Thumbnail = false);
 public sealed record ImageResponse(Guid AttachmentId, string MediaType, string ContentBase64);
 public sealed record ErrorResponse(string Code, string Message);
 public sealed record EmptyPayload;

@@ -10,7 +10,7 @@ using ServerChat.Protocol;
 namespace ServerChat.Desktop;
 
 public sealed record ChatLine(string Author, string Time, string Text, bool IsMine, bool IsSystem,
-    Guid Id = default, long Sequence = 0, bool IsDeleted = false)
+    Guid Id = default, long Sequence = 0, bool IsDeleted = false, AttachmentInfo? Attachment = null)
 {
     public bool CanChange => IsMine && !IsDeleted;
 }
@@ -50,6 +50,7 @@ public sealed class ChatViewModel : INotifyPropertyChanged
     public bool CanEdit => _attempt is null && _client is null && !_closing;
     public bool CanToggle => !_closing;
     public bool CanSend => Online && !_sending && !string.IsNullOrWhiteSpace(Draft);
+    public bool CanAttach => Online && !_sending;
     public string ActionText => _closing ? "Отключение…" : Online ? "Отключиться" :
         _attempt is null ? "Подключиться" : "Отменить";
 
@@ -129,23 +130,41 @@ public sealed class ChatViewModel : INotifyPropertyChanged
         }
     }
 
-    public async Task SendAsync()
+    public Task SendAsync() => SendAsync(null);
+
+    public async Task SendAsync(string? imagePath)
     {
-        if (!CanSend || _client is not { } client) return;
+        if (!(imagePath is null ? CanSend : CanAttach) || _client is not { } client) return;
         string text = Draft;
         _sending = true;
         Notify(nameof(CanSend));
+        Notify(nameof(CanAttach));
         try
         {
-            await client.SendMessageAsync(text);
+            if (imagePath is null) await client.SendMessageAsync(text);
+            else
+            {
+                Status = "Отправка изображения…";
+                byte[] bytes = await Task.Run(async () =>
+                {
+                    await using var file = File.OpenRead(imagePath);
+                    if (file.Length is 0 or > ProtocolLimits.MaxImageBytes)
+                        throw new InvalidDataException("Выберите непустое изображение до 5 МБ.");
+                    byte[] data = new byte[file.Length];
+                    await file.ReadExactlyAsync(data);
+                    return data;
+                });
+                if (_client != client) return;
+                await client.UploadImageAsync(Path.GetFileName(imagePath), bytes, text);
+            }
             if (_client != client) return;
             if (Draft == text) Draft = "";
             Status = $"В чате · {UserName.Trim()}";
         }
-        catch (Exception error) when (error is ChatRequestException or TimeoutException or IOException
-            or SocketException or ObjectDisposedException or OperationCanceledException)
+        catch (Exception error) when (IsRequestFailure(error) || error is UnauthorizedAccessException or InvalidDataException)
         {
-            if (_client == client) Status = error is ChatRequestException ? error.Message : "Нет подтверждения отправки";
+            if (_client == client) Status = error is ChatRequestException or InvalidDataException
+                ? error.Message : "Не удалось отправить сообщение";
         }
         finally
         {
@@ -153,7 +172,23 @@ public sealed class ChatViewModel : INotifyPropertyChanged
             {
                 _sending = false;
                 Notify(nameof(CanSend));
+                Notify(nameof(CanAttach));
             }
+        }
+    }
+
+    public async Task<byte[]?> DownloadAsync(AttachmentInfo image, bool thumbnail, CancellationToken token)
+    {
+        if (_client is not { } client || !Online) return null;
+        try
+        {
+            var bytes = await client.GetImageAsync(image.Id, thumbnail, token);
+            return _client == client ? bytes : null;
+        }
+        catch (Exception error) when (IsRequestFailure(error) || error is FormatException)
+        {
+            if (!token.IsCancellationRequested && _client == client) Status = "Не удалось получить изображение";
+            return null;
         }
     }
 
@@ -238,13 +273,14 @@ public sealed class ChatViewModel : INotifyPropertyChanged
     private ChatLine ToLine(MessageInfo message) =>
         new(message.AuthorName, LocalTime(message.SentAtUtc) + (message.IsEdited ? " · изм." : ""),
             message.IsDeleted ? "Сообщение удалено" : message.Text,
-            message.AuthorSessionId == _client!.Snapshot.SessionId, false, message.Id, message.Sequence, message.IsDeleted);
+            message.AuthorSessionId == _client!.Snapshot.SessionId, false, message.Id, message.Sequence, message.IsDeleted, message.Attachment);
 
     private static string LocalTime(DateTimeOffset time) => time.ToLocalTime().ToString("HH:mm");
 
     private void NotifyState()
     {
         Notify(nameof(Online));
+        Notify(nameof(CanAttach));
         Notify(nameof(CanLoadEarlier));
         Notify(nameof(CanEdit));
         Notify(nameof(CanToggle));

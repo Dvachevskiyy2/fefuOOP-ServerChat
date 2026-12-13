@@ -78,7 +78,7 @@ public sealed class ChatServerTests
         await peer.JoinAsync("Тест");
         await peer.SendAsync(Packet.Create(PacketKind.SendMessage, new { text = 42 }));
         Assert.Equal("invalid_payload", (await peer.NextAsync()).ReadPayload<ErrorResponse>().Code);
-        await peer.SendAsync(Packet.Create(PacketKind.GetImage, new GetImageRequest(Guid.NewGuid())));
+        await peer.SendAsync(Packet.Create(PacketKind.ServerStopping, new EmptyPayload()));
         Assert.Equal("unsupported_command", (await peer.NextAsync()).ReadPayload<ErrorResponse>().Code);
         var ping = Packet.Create(PacketKind.Ping, new EmptyPayload());
         await peer.SendAsync(ping);

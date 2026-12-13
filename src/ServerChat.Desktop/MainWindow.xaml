@@ -180,10 +180,24 @@
                                                 </Button.ContextMenu>
                                             </Button>
                                         </StackPanel>
+                                        <StackPanel x:Name="AttachmentPanel" Margin="0,6,0,0">
+                                            <Image MaxWidth="280" MaxHeight="200" Stretch="Uniform" StretchDirection="DownOnly"
+                                                   HorizontalAlignment="Left" ToolTip="{Binding Attachment.FileName}"
+                                                   Loaded="PreviewLoaded" Unloaded="PreviewUnloaded" DataContextChanged="PreviewChanged"/>
+                                            <Button Content="Сохранить изображение" Height="29" Width="196" Margin="0,6,0,0"
+                                                    HorizontalAlignment="Left" FontSize="13" Click="SaveImage"
+                                                    IsEnabled="{Binding DataContext.Online, RelativeSource={RelativeSource AncestorType=Window}}"/>
+                                        </StackPanel>
                                         <TextBlock x:Name="Body" Text="{Binding Text}" Foreground="#18263C" TextWrapping="Wrap" Margin="0,3,0,0"/>
                                     </StackPanel>
                                 </Border>
                                 <DataTemplate.Triggers>
+                                    <DataTrigger Binding="{Binding Attachment}" Value="{x:Null}">
+                                        <Setter TargetName="AttachmentPanel" Property="Visibility" Value="Collapsed"/>
+                                    </DataTrigger>
+                                    <DataTrigger Binding="{Binding Text}" Value="">
+                                        <Setter TargetName="Body" Property="Visibility" Value="Collapsed"/>
+                                    </DataTrigger>
                                     <MultiDataTrigger>
                                         <MultiDataTrigger.Conditions>
                                             <Condition Binding="{Binding CanChange}" Value="True"/>
@@ -213,6 +227,17 @@
                         </ListBox.ItemTemplate>
                     </ListBox>
                     <DockPanel Grid.Row="2" Margin="16">
+                        <Button x:Name="AttachButton" Width="40" Margin="0,0,8,0" Click="AttachImage"
+                                IsEnabled="{Binding CanAttach}" AutomationProperties.Name="Отправить изображение"
+                                ToolTip="Отправить PNG или JPEG до 5 МБ. Текст станет подписью.">
+                            <Grid Width="20" Height="18">
+                                <Border BorderBrush="White" BorderThickness="1.6" CornerRadius="3"/>
+                                <Ellipse Fill="White" Width="3.5" Height="3.5" Margin="4,4,0,0"
+                                         HorizontalAlignment="Left" VerticalAlignment="Top"/>
+                                <Path Data="M 1,14 L 6,10 L 9,13 L 14,7 L 19,12" Stroke="White"
+                                      StrokeThickness="1.6" StrokeLineJoin="Round"/>
+                            </Grid>
+                        </Button>
                         <Button x:Name="SendButton" DockPanel.Dock="Right" Width="114" Margin="10,0,0,0" Content="Отправить"
                                 IsEnabled="{Binding CanSend}" Click="SendClick"/>
                         <Grid>

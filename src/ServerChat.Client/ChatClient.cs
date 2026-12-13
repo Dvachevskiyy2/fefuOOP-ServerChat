@@ -92,6 +92,27 @@ public sealed class ChatClient : IAsyncDisposable
         return RequestAsync(Packet.Create(PacketKind.SendMessage, new SendMessageRequest(text)), cancellationToken);
     }
 
+    public Task UploadImageAsync(string fileName, byte[] bytes, string caption, CancellationToken token = default)
+    {
+        if (bytes.Length is 0 or > ProtocolLimits.MaxImageBytes) throw new ArgumentOutOfRangeException(nameof(bytes));
+        return Task.Run(async () =>
+        {
+            var request = new UploadImageRequest(Path.GetFileName(fileName), Convert.ToBase64String(bytes), caption);
+            await RequestAsync(Packet.Create(PacketKind.UploadImage, request), token);
+        }, token);
+    }
+
+    public async Task<byte[]> GetImageAsync(Guid id, bool thumbnail, CancellationToken token = default)
+    {
+        var request = Packet.Create(PacketKind.GetImage, new GetImageRequest(id, thumbnail));
+        var reply = await RequestAsync(request, token, PacketKind.Image).ConfigureAwait(false);
+        var image = reply.ReadPayload<ImageResponse>();
+        if (image.AttachmentId != id) throw new ProtocolException("Неверный идентификатор изображения.");
+        var bytes = Convert.FromBase64String(image.ContentBase64);
+        if (bytes.Length is 0 or > ProtocolLimits.MaxImageBytes) throw new ProtocolException("Неверный размер изображения.");
+        return bytes;
+    }
+
     public Task EditMessageAsync(Guid id, string text, CancellationToken token = default) =>
         RequestAsync(Packet.Create(PacketKind.EditMessage, new EditMessageRequest(id, text)), token);
 
@@ -183,6 +204,7 @@ public sealed class ChatClient : IAsyncDisposable
                         break;
                     case PacketKind.Error:
                     case PacketKind.History:
+                    case PacketKind.Image:
                     case PacketKind.Acknowledged:
                         // A late reply to a cancelled request may no longer have a waiter.
                         if (_pending.TryGetValue(packet.Id, out var waiter)) waiter.TrySetResult(packet);

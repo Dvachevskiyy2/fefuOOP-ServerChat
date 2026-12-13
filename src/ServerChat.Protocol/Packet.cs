@@ -36,6 +36,8 @@ internal static class PacketJson
     {
         var options = new JsonSerializerOptions(JsonSerializerDefaults.Web)
         {
+            // TCP JSON is never embedded in HTML. Keep '+' in base64 as one byte.
+            Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
             PropertyNameCaseInsensitive = false,
             MaxDepth = 32,
             UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow,
