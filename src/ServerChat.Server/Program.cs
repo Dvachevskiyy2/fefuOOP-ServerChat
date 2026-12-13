@@ -35,17 +35,21 @@ ConsoleCancelEventHandler handler = (_, eventArgs) =>
 Console.CancelKeyPress += handler;
 try
 {
+    var directory = Directory.CreateDirectory(Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ServerChat"));
+    string database = Path.Combine(directory.FullName, "history.db");
+    using var repository = new SqliteMessageRepository(database);
     await using var server = new ChatServer(new ServerOptions { Address = address, Port = port },
-        new InMemoryMessageRepository(), log: Console.Error.WriteLine);
+        repository, log: Console.Error.WriteLine);
     server.Start();
     Console.WriteLine($"ServerChat слушает {server.EndPoint}. Для остановки нажмите Ctrl+C.");
-    Console.WriteLine("История пока хранится только в памяти; сохранение на диск будет добавлено отдельным этапом.");
+    Console.WriteLine($"История сообщений хранится в {database}");
     try { await Task.Delay(Timeout.InfiniteTimeSpan, stopping.Token); }
     catch (OperationCanceledException) when (stopping.IsCancellationRequested) { }
     await server.StopAsync();
     return 0;
 }
-catch (Exception exception) when (exception is SocketException or IOException)
+catch (Exception exception) when (exception is SocketException or IOException or UnauthorizedAccessException or Microsoft.Data.Sqlite.SqliteException)
 {
     Console.Error.WriteLine($"Не удалось запустить сервер: {exception.Message}");
     return 1;

@@ -21,6 +21,9 @@ internal sealed class ChatRoom
         {
             [PacketKind.Join] = JoinAsync,
             [PacketKind.SendMessage] = SendMessageAsync,
+            [PacketKind.EditMessage] = EditAsync,
+            [PacketKind.DeleteMessage] = DeleteAsync,
+            [PacketKind.GetHistory] = HistoryAsync,
             [PacketKind.Leave] = LeaveAsync,
             [PacketKind.Ping] = (peer, packet) => ReplyAsync(peer, packet, PacketKind.Pong),
             [PacketKind.Pong] = (_, _) => ValueTask.CompletedTask
@@ -71,6 +74,7 @@ internal sealed class ChatRoom
 
         // Read storage before registering, so failed storage cannot leave a half-joined user.
         var recent = await _repository.GetRecentAsync(ProtocolLimits.MaxHistoryPageSize + 1, CancellationToken.None);
+        if (recent.Count > 0) _messageSequence = Math.Max(_messageSequence, recent[^1].Sequence);
         peer.SetUserName(name);
         _users.Add(peer.SessionId, peer);
         long sequence = ++_eventSequence;
@@ -95,6 +99,46 @@ internal sealed class ChatRoom
         await _repository.AddAsync(message, CancellationToken.None);
         _messageSequence = message.Sequence;
         Broadcast(new ChatEvent(++_eventSequence, "message_created", message.SentAtUtc, null, null, ToInfo(message)));
+        await ReplyAsync(peer, packet, PacketKind.Acknowledged);
+    }
+
+    private async ValueTask HistoryAsync(IChatPeer peer, Packet packet)
+    {
+        var request = packet.ReadPayload<HistoryRequest>();
+        if (request.PageSize is < 1 or > ProtocolLimits.MaxHistoryPageSize || request.BeforeMessageSequence is <= 0)
+        {
+            Error(peer, packet, "invalid_page", "Некорректный диапазон истории.");
+            return;
+        }
+        var rows = await _repository.GetRecentAsync(request.PageSize + 1, CancellationToken.None, request.BeforeMessageSequence);
+        var page = new HistoryResponse(rows.TakeLast(request.PageSize).Select(ToInfo).ToArray(), rows.Count > request.PageSize);
+        Send(peer, Packet.Create(PacketKind.History, page, packet.Id));
+    }
+
+    private ValueTask EditAsync(IChatPeer peer, Packet packet)
+    {
+        var request = packet.ReadPayload<EditMessageRequest>();
+        if (string.IsNullOrWhiteSpace(request.Text) || request.Text.Length > ProtocolLimits.MaxTextLength)
+        {
+            Error(peer, packet, "invalid_text", "Сообщение должно содержать от 1 до 4000 символов.");
+            return ValueTask.CompletedTask;
+        }
+        return ChangeAsync(peer, packet, request.MessageId, request.Text);
+    }
+
+    private ValueTask DeleteAsync(IChatPeer peer, Packet packet) =>
+        ChangeAsync(peer, packet, packet.ReadPayload<DeleteMessageRequest>().MessageId, null);
+
+    private async ValueTask ChangeAsync(IChatPeer peer, Packet packet, Guid id, string? replacement)
+    {
+        var changed = await _repository.ChangeAsync(id, peer.SessionId, replacement, CancellationToken.None);
+        if (changed is null)
+        {
+            Error(peer, packet, "change_denied", "Можно менять только свои неудалённые сообщения текущего подключения.");
+            return;
+        }
+        string kind = changed.IsDeleted ? "message_deleted" : "message_edited";
+        Broadcast(new ChatEvent(++_eventSequence, kind, _clock.GetUtcNow(), null, null, ToInfo(changed)));
         await ReplyAsync(peer, packet, PacketKind.Acknowledged);
     }
 
@@ -147,5 +191,5 @@ internal sealed class ChatRoom
     private UserInfo[] Users() => _users.Values.Select(User).OrderBy(user => user.UserName, StringComparer.OrdinalIgnoreCase).ToArray();
     private static UserInfo User(IChatPeer peer) => new(peer.SessionId, peer.UserName!);
     private static MessageInfo ToInfo(ChatMessage message) => new(message.Id, message.Sequence,
-        message.AuthorSessionId, message.AuthorName, message.SentAtUtc, message.Text, false, false, null);
+        message.AuthorSessionId, message.AuthorName, message.SentAtUtc, message.Text, message.IsEdited, message.IsDeleted, null);
 }

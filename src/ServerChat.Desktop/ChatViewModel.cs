@@ -9,7 +9,11 @@ using ServerChat.Protocol;
 
 namespace ServerChat.Desktop;
 
-public sealed record ChatLine(string Author, string Time, string Text, bool IsMine, bool IsSystem);
+public sealed record ChatLine(string Author, string Time, string Text, bool IsMine, bool IsSystem,
+    Guid Id = default, long Sequence = 0, bool IsDeleted = false)
+{
+    public bool CanChange => IsMine && !IsDeleted;
+}
 
 public sealed class ChatViewModel : INotifyPropertyChanged
 {
@@ -20,6 +24,9 @@ public sealed class ChatViewModel : INotifyPropertyChanged
     private string _draft = "";
     private bool _sending;
     private bool _closing;
+    private bool _hasEarlier;
+    private Dictionary<Guid, MessageInfo>? _pageUpdates;
+    public bool CanLoadEarlier => Online && _hasEarlier && _pageUpdates is null;
 
     public event PropertyChangedEventHandler? PropertyChanged;
     public ObservableCollection<ChatLine> Lines { get; } = new();
@@ -82,13 +89,14 @@ public sealed class ChatViewModel : INotifyPropertyChanged
             Lines.Clear();
             Draft = "";
             SetUsers(client.Snapshot.Users);
-            foreach (var message in client.Snapshot.History.Messages) AddMessage(message);
+            _hasEarlier = client.Snapshot.History.HasMore;
+            foreach (var message in client.Snapshot.History.Messages) Lines.Add(ToLine(message));
             Status = $"В чате · {name}";
             NotifyState();
             await foreach (var item in client.ReadEventsAsync())
             {
                 if (item.Users is not null) SetUsers(item.Users);
-                if (item.Message is not null) AddMessage(item.Message);
+                if (item.Message is not null) ApplyMessage(item.Message);
                 else if (item.User is not null && item.EventType is "user_joined" or "user_left")
                 {
                     string action = item.EventType == "user_joined" ? "входит в чат" : "покидает чат";
@@ -112,6 +120,7 @@ public sealed class ChatViewModel : INotifyPropertyChanged
         {
             Users.Clear();
             _client = null;
+            _pageUpdates = null;
             _attempt = null;
             attempt.Dispose();
             _closing = false;
@@ -164,15 +173,79 @@ public sealed class ChatViewModel : INotifyPropertyChanged
         foreach (var user in users) Users.Add(user.UserName);
     }
 
-    private void AddMessage(MessageInfo message) =>
-        Lines.Add(new ChatLine(message.AuthorName, LocalTime(message.SentAtUtc), message.Text,
-            message.AuthorSessionId == _client!.Snapshot.SessionId, false));
+    public async Task ChangeAsync(ChatLine line, string? text)
+    {
+        if (!Online || !line.CanChange || _client is not { } client || !Lines.Contains(line)) return;
+        try
+        {
+            if (text is null) await client.DeleteMessageAsync(line.Id);
+            else await client.EditMessageAsync(line.Id, text);
+        }
+        catch (Exception error) when (IsRequestFailure(error))
+        {
+            if (_client == client) Status = error is ChatRequestException ? error.Message : "Не удалось изменить сообщение";
+        }
+    }
+
+    public async Task LoadEarlierAsync()
+    {
+        if (!CanLoadEarlier || _client is not { } client) return;
+        var updates = new Dictionary<Guid, MessageInfo>();
+        _pageUpdates = updates;
+        Notify(nameof(CanLoadEarlier));
+        try
+        {
+            var page = await client.GetHistoryAsync(Lines.First(line => !line.IsSystem).Sequence);
+            if (_client != client) return;
+            _hasEarlier = page.HasMore;
+            foreach (var row in page.Messages.Reverse())
+                Lines.Insert(0, ToLine(updates.GetValueOrDefault(row.Id, row)));
+        }
+        catch (Exception error) when (IsRequestFailure(error))
+        {
+            if (_client == client) Status = "Не удалось загрузить историю";
+        }
+        finally
+        {
+            if (_client == client)
+            {
+                _pageUpdates = null;
+                Notify(nameof(CanLoadEarlier));
+            }
+        }
+    }
+
+    private static bool IsRequestFailure(Exception error) => error is ChatRequestException or TimeoutException
+        or IOException or SocketException or ObjectDisposedException or OperationCanceledException;
+
+    private void ApplyMessage(MessageInfo message)
+    {
+        if (!message.IsEdited && !message.IsDeleted)
+        {
+            Lines.Add(ToLine(message));
+            return;
+        }
+        for (int i = Lines.Count - 1; i >= 0; i--)
+        {
+            if (Lines[i].Id != message.Id) continue;
+            Lines[i] = ToLine(message);
+            return;
+        }
+        // An event can arrive while a history page is still being dispatched to the UI.
+        if (_pageUpdates is not null) _pageUpdates[message.Id] = message;
+    }
+
+    private ChatLine ToLine(MessageInfo message) =>
+        new(message.AuthorName, LocalTime(message.SentAtUtc) + (message.IsEdited ? " · изм." : ""),
+            message.IsDeleted ? "Сообщение удалено" : message.Text,
+            message.AuthorSessionId == _client!.Snapshot.SessionId, false, message.Id, message.Sequence, message.IsDeleted);
 
     private static string LocalTime(DateTimeOffset time) => time.ToLocalTime().ToString("HH:mm");
 
     private void NotifyState()
     {
         Notify(nameof(Online));
+        Notify(nameof(CanLoadEarlier));
         Notify(nameof(CanEdit));
         Notify(nameof(CanToggle));
         Notify(nameof(CanSend));

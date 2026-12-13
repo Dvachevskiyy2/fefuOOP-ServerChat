@@ -92,7 +92,21 @@ public sealed class ChatClient : IAsyncDisposable
         return RequestAsync(Packet.Create(PacketKind.SendMessage, new SendMessageRequest(text)), cancellationToken);
     }
 
-    private async Task RequestAsync(Packet request, CancellationToken cancellationToken)
+    public Task EditMessageAsync(Guid id, string text, CancellationToken token = default) =>
+        RequestAsync(Packet.Create(PacketKind.EditMessage, new EditMessageRequest(id, text)), token);
+
+    public Task DeleteMessageAsync(Guid id, CancellationToken token = default) =>
+        RequestAsync(Packet.Create(PacketKind.DeleteMessage, new DeleteMessageRequest(id)), token);
+
+    public async Task<HistoryResponse> GetHistoryAsync(long? before, CancellationToken token = default)
+    {
+        var packet = Packet.Create(PacketKind.GetHistory, new HistoryRequest(before, ProtocolLimits.MaxHistoryPageSize));
+        var reply = await RequestAsync(packet, token, PacketKind.History).ConfigureAwait(false);
+        return reply.ReadPayload<HistoryResponse>();
+    }
+
+    private async Task<Packet> RequestAsync(Packet request, CancellationToken cancellationToken,
+        PacketKind expected = PacketKind.Acknowledged)
     {
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _lifetime.Token);
         deadline.CancelAfter(TimeSpan.FromSeconds(10));
@@ -102,7 +116,8 @@ public sealed class ChatClient : IAsyncDisposable
         {
             await WriteAsync(request, deadline.Token).ConfigureAwait(false);
             var reply = await response.Task.WaitAsync(deadline.Token).ConfigureAwait(false);
-            ValidateReply(reply, PacketKind.Acknowledged);
+            ValidateReply(reply, expected);
+            return reply;
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
@@ -167,6 +182,7 @@ public sealed class ChatClient : IAsyncDisposable
                         }
                         break;
                     case PacketKind.Error:
+                    case PacketKind.History:
                     case PacketKind.Acknowledged:
                         // A late reply to a cancelled request may no longer have a waiter.
                         if (_pending.TryGetValue(packet.Id, out var waiter)) waiter.TrySetResult(packet);

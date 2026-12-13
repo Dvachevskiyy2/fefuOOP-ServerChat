@@ -282,8 +282,10 @@ public sealed class ChatServerTests
             }
             return _inner.AddAsync(message, cancellationToken);
         }
-        public ValueTask<IReadOnlyList<ChatMessage>> GetRecentAsync(int count, CancellationToken cancellationToken) =>
-            _inner.GetRecentAsync(count, cancellationToken);
+        public ValueTask<IReadOnlyList<ChatMessage>> GetRecentAsync(int count, CancellationToken cancellationToken, long? before = null) =>
+            _inner.GetRecentAsync(count, cancellationToken, before);
+        public ValueTask<ChatMessage?> ChangeAsync(Guid id, Guid session, string? replacement, CancellationToken token) =>
+            _inner.ChangeAsync(id, session, replacement, token);
     }
 
     private sealed class Peer : IDisposable

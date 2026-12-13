@@ -120,6 +120,19 @@
                         <RowDefinition Height="Auto"/>
                     </Grid.RowDefinitions>
                     <TextBlock Text="Общий чат" FontSize="18" FontWeight="SemiBold" Margin="18,14"/>
+                    <Button Content="Загрузить ещё" Width="134" Height="30" HorizontalAlignment="Right"
+                            Margin="0,0,16,0" Click="LoadEarlier">
+                        <Button.Style>
+                            <Style TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+                                <Setter Property="Visibility" Value="Collapsed"/>
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding CanLoadEarlier}" Value="True">
+                                        <Setter Property="Visibility" Value="Visible"/>
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </Button.Style>
+                    </Button>
                     <TextBlock Grid.Row="1" Foreground="#60718A" HorizontalAlignment="Center" VerticalAlignment="Center">
                         <TextBlock.Style>
                             <Style TargetType="TextBlock">
@@ -153,14 +166,35 @@
                                     <StackPanel>
                                         <StackPanel Orientation="Horizontal">
                                             <TextBlock x:Name="Author" Text="{Binding Author}" Foreground="#3159AA"
-                                                       FontWeight="SemiBold" FontSize="13" MaxWidth="220" TextTrimming="CharacterEllipsis"/>
+                                                       FontWeight="SemiBold" FontSize="13" MaxWidth="160" TextTrimming="CharacterEllipsis"/>
                                             <TextBlock x:Name="Stamp" Text="{Binding Time}" Margin="9,0,0,0" FontSize="12"
                                                        Foreground="#596B85" VerticalAlignment="Center"/>
+                                            <Button x:Name="Actions" Content="•••" Height="23" Width="32" Margin="9,0,0,0"
+                                                    Background="#C4D8FF" Foreground="#214A9F" Visibility="Collapsed"
+                                                    ToolTip="Действия с сообщением" Click="OpenActions">
+                                                <Button.ContextMenu>
+                                                    <ContextMenu DataContext="{Binding PlacementTarget.DataContext, RelativeSource={RelativeSource Self}}">
+                                                        <MenuItem Header="Изменить" Click="EditMessage"/>
+                                                        <MenuItem Header="Удалить" Click="DeleteMessage"/>
+                                                    </ContextMenu>
+                                                </Button.ContextMenu>
+                                            </Button>
                                         </StackPanel>
                                         <TextBlock x:Name="Body" Text="{Binding Text}" Foreground="#18263C" TextWrapping="Wrap" Margin="0,3,0,0"/>
                                     </StackPanel>
                                 </Border>
                                 <DataTemplate.Triggers>
+                                    <MultiDataTrigger>
+                                        <MultiDataTrigger.Conditions>
+                                            <Condition Binding="{Binding CanChange}" Value="True"/>
+                                            <Condition Binding="{Binding DataContext.Online, RelativeSource={RelativeSource AncestorType=Window}}" Value="True"/>
+                                        </MultiDataTrigger.Conditions>
+                                        <Setter TargetName="Actions" Property="Visibility" Value="Visible"/>
+                                    </MultiDataTrigger>
+                                    <DataTrigger Binding="{Binding IsDeleted}" Value="True">
+                                        <Setter TargetName="Body" Property="FontStyle" Value="Italic"/>
+                                        <Setter TargetName="Body" Property="Foreground" Value="#53647B"/>
+                                    </DataTrigger>
                                     <DataTrigger Binding="{Binding IsMine}" Value="True">
                                         <Setter TargetName="Bubble" Property="HorizontalAlignment" Value="Right"/>
                                         <Setter TargetName="Bubble" Property="Margin" Value="36,4,6,4"/>
