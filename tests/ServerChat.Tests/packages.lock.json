@@ -99,6 +99,13 @@
           "xunit.extensibility.core": "[2.9.3]"
         }
       },
+      "serverchat.client": {
+        "type": "Project",
+        "dependencies": {
+          "ServerChat.Core": "[1.0.0, )",
+          "ServerChat.Protocol": "[1.0.0, )"
+        }
+      },
       "serverchat.core": {
         "type": "Project"
       },
